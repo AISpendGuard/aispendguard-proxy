@@ -9,6 +9,7 @@
 
 import http from "node:http";
 import { handleProxyRequest } from "./proxy.js";
+import { ipLimiter, workspaceLimiter } from "./rate-limit.js";
 
 const PORT = parseInt(process.env.PORT || "8787", 10);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -19,7 +20,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-ASG-Key, X-ASG-Feature, X-ASG-Task-Type, X-ASG-Route, X-ASG-Provider, X-ASG-Base-URL"
+    "Content-Type, Authorization, X-ASG-Key, X-ASG-Model, X-ASG-Feature, X-ASG-Task-Type, X-ASG-Route, X-ASG-Provider, X-ASG-Base-URL"
   );
 
   if (req.method === "OPTIONS") {
@@ -58,9 +59,16 @@ server.listen(PORT, HOST, () => {
   console.log(`[asg-proxy] Listening on ${HOST}:${PORT}`);
 });
 
+// S5 fix: periodically clean up stale rate limiter entries
+const cleanupInterval = setInterval(() => {
+  ipLimiter.cleanup();
+  workspaceLimiter.cleanup();
+}, 60_000);
+
 // Graceful shutdown
 process.on("SIGTERM", () => {
   console.log("[asg-proxy] Shutting down...");
+  clearInterval(cleanupInterval);
   server.close(() => process.exit(0));
 });
 

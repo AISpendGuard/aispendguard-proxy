@@ -23,16 +23,10 @@ function getClientIp(req: http.IncomingMessage): string {
   return req.socket.remoteAddress || "unknown";
 }
 
-/** Extract model name from the URL path (e.g., /v1/chat/completions). */
-function extractModelFromBody(bodyChunks: Buffer[]): string | undefined {
-  try {
-    const body = Buffer.concat(bodyChunks).toString();
-    const parsed = JSON.parse(body);
-    return parsed.model;
-  } catch {
-    return undefined;
-  }
-}
+/**
+ * S2 fix: Maximum request body size (10 MB). Prevents memory exhaustion.
+ */
+const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10 MB
 
 /**
  * Handle an incoming proxy request.
@@ -80,14 +74,29 @@ export async function handleProxyRequest(
     return;
   }
 
-  // Collect request body (we need it to extract model name and forward)
+  // S2 fix: extract model from X-ASG-Model header (never parse request body)
+  const model = (req.headers["x-asg-model"] as string) || undefined;
+
+  // Collect request body as opaque buffer (never parsed — privacy invariant)
   const bodyChunks: Buffer[] = [];
-  await new Promise<void>((resolve) => {
-    req.on("data", (chunk: Buffer) => bodyChunks.push(chunk));
-    req.on("end", resolve);
+  let bodySize = 0;
+  const bodyCollected = await new Promise<boolean>((resolve) => {
+    req.on("data", (chunk: Buffer) => {
+      bodySize += chunk.length;
+      if (bodySize > MAX_BODY_SIZE) {
+        resolve(false); // S6 fix: reject oversized bodies
+        return;
+      }
+      bodyChunks.push(chunk);
+    });
+    req.on("end", () => resolve(true));
   });
 
-  const model = extractModelFromBody(bodyChunks);
+  if (!bodyCollected) {
+    res.writeHead(413, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Request body too large (max 10 MB)" }));
+    return;
+  }
 
   // Resolve provider
   const providerInfo = resolveProvider(model, asgBaseUrl, asgProvider);

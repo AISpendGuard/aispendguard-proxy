@@ -70,6 +70,11 @@ describe("isAllowedUrl", () => {
     expect(isAllowedUrl("https://evil-attacker.com")).toBe(false);
   });
 
+  it("rejects http:// protocol downgrade (S1 fix)", () => {
+    expect(isAllowedUrl("http://api.openai.com")).toBe(false);
+    expect(isAllowedUrl("http://api.anthropic.com")).toBe(false);
+  });
+
   it("rejects localhost", () => {
     expect(isAllowedUrl("http://localhost:8080")).toBe(false);
   });

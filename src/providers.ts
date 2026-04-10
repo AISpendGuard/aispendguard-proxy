@@ -70,10 +70,11 @@ export function resolveProvider(
   return null;
 }
 
-/** Validate a URL against the domain allowlist. */
+/** Validate a URL against the domain allowlist. Rejects non-HTTPS to prevent MITM. */
 export function isAllowedUrl(urlStr: string): boolean {
   try {
     const url = new URL(urlStr);
+    if (url.protocol !== "https:") return false; // S1: prevent protocol downgrade MITM
     return ALLOWED_DOMAINS.has(url.hostname);
   } catch {
     return false;
