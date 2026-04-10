@@ -13,6 +13,7 @@ interface CacheEntry {
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_CACHE_SIZE = 10_000; // S4 fix: cap cache to prevent memory exhaustion
 const keyCache = new Map<string, CacheEntry>();
 
 /**
@@ -36,6 +37,11 @@ export async function validateAsgKey(
   // Validate by calling ingest API health endpoint
   try {
     const valid = await checkKeyWithIngestApi(key, ingestUrl);
+    // S4 fix: evict oldest entry if cache is full
+    if (keyCache.size >= MAX_CACHE_SIZE) {
+      const oldest = keyCache.keys().next().value;
+      if (oldest !== undefined) keyCache.delete(oldest);
+    }
     keyCache.set(key, { valid, expiresAt: Date.now() + CACHE_TTL_MS });
     return valid;
   } catch {
@@ -44,12 +50,18 @@ export async function validateAsgKey(
   }
 }
 
+/**
+ * S3 fix: Validate key by sending an empty events array.
+ * The ingest API returns 400 "No events" for valid keys, 401/403 for invalid.
+ * This avoids creating fake events in the workspace.
+ */
 async function checkKeyWithIngestApi(
   key: string,
   ingestUrl: string
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const url = new URL(ingestUrl);
+    const body = JSON.stringify({ events: [] });
     const opts: https.RequestOptions = {
       hostname: url.hostname,
       port: url.port || 443,
@@ -58,12 +70,13 @@ async function checkKeyWithIngestApi(
       headers: {
         "Content-Type": "application/json",
         "x-api-key": key,
+        "Content-Length": String(Buffer.byteLength(body)),
       },
       timeout: 5000,
     };
 
     const req = https.request(opts, (res) => {
-      // 200 or 400 (validation error) means the key is valid
+      // 200 or 400 (validation error like "No events") means the key is valid
       // 401/403 means invalid key
       resolve(res.statusCode !== 401 && res.statusCode !== 403);
       res.resume(); // consume response
@@ -75,23 +88,7 @@ async function checkKeyWithIngestApi(
       resolve(false);
     });
 
-    // Send a minimal valid event to test the key
-    req.write(
-      JSON.stringify({
-        events: [
-          {
-            event_id: "proxy-key-check",
-            provider: "proxy",
-            model: "key-validation",
-            input_tokens: 0,
-            output_tokens: 0,
-            latency_ms: 0,
-            timestamp: new Date().toISOString(),
-            tags: { task_type: "internal", feature: "proxy-auth", route: "/proxy" },
-          },
-        ],
-      })
-    );
+    req.write(body);
     req.end();
   });
 }
