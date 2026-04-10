@@ -1,0 +1,19 @@
+{
+  "name": "aispendguard-proxy",
+  "version": "0.1.0",
+  "description": "AISpendGuard lightweight cost-tracking proxy — zero-code LLM spend tracking",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx src/server.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.4",
+    "@types/node": "^20",
+    "vitest": "^1.6",
+    "tsx": "^4.7"
+  }
+}
